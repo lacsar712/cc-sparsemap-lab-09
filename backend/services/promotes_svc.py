@@ -3,23 +3,23 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from typing import Any
 
-from db import audit, connect, now_iso
+from db import audit, connect, immediate_tx, now_iso
 from services.policy import validate_status
+from services.promote_lock import PromotionLocked, ensure_snap_unlocked
+
+#: 进程内升正写排他锁：与 SQLite BEGIN IMMEDIATE 双保险，
+#: 保证同进程并发双点在“复核裁定 -> 落库”临界区上串行，不会双成功。
+_PROMO_WRITE_LOCK = threading.Lock()
+
 
 def domain_guard(data: dict[str, Any]) -> dict[str, Any]:
-    """只有快照所属卷的区段、打洞、日志、扫描和钉住都齐，才允许写成已升正。"""
+    """只有快照所属卷的六项升正门全过、且扫描裁定未红，才允许写成已升正。"""
     if str(data.get("status") or "") != "已升正":
         return data
-    from services.map_core import promote_gate
-    from services.map_gate import flags_for_snap
-    flags = flags_for_snap(str(data.get("snap_code") or ""))
-    if not flags.get("found"):
-        raise ValueError("快照不存在")
-    gate = promote_gate(flags)
-    if not gate.get("ready"):
-        raise ValueError("升正被挡住")
+    ensure_snap_unlocked(str(data.get("snap_code") or ""))
     return data
 
 
@@ -36,6 +36,15 @@ def get_item(item_id: int) -> dict[str, Any] | None:
 
 
 def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
+    # 直接登记为“已升正”同样是正式写口：纳入同一把排他锁，
+    # 避免失败裁定下并发登记出影子正式行。
+    if str((payload or {}).get("status") or "草稿") == "已升正":
+        with _PROMO_WRITE_LOCK:
+            return _create_item_inner(payload, actor)
+    return _create_item_inner(payload, actor)
+
+
+def _create_item_inner(payload: dict[str, Any], actor: str) -> dict[str, Any]:
     data = dict(payload or {})
     data.setdefault("status", "草稿")
     data.setdefault("note", "")
@@ -74,19 +83,49 @@ def update_status(item_id: int, status: str, actor: str) -> dict[str, Any]:
     if not old:
         raise ValueError("记录不存在")
 
-    if status == "已升正":
-        from services.map_core import promote_gate
-        from services.map_gate import flags_for_snap
-        flags = flags_for_snap(str(old.get("snap_code") or ""))
-        gate = promote_gate(flags)
-        if not gate.get("ready"):
-            raise ValueError("升正被挡住")
-    with connect() as conn:
-        conn.execute(
-            "UPDATE promote_sign SET status=?, updated_at=? WHERE id=?",
-            (status, now_iso(), item_id),
-        )
-    audit("promote_sign", item_id, "status", str(old.get("status")) + " -> " + status, actor)
+    if status != "已升正":
+        with connect() as conn:
+            conn.execute(
+                "UPDATE promote_sign SET status=?, updated_at=? WHERE id=?",
+                (status, now_iso(), item_id),
+            )
+        audit("promote_sign", item_id, "status", str(old.get("status")) + " -> " + status, actor)
+        item = get_item(item_id)
+        if not item:
+            raise ValueError("记录不存在")
+        return item
+
+    # 升正写口（放行）：进程锁串行 + SQLite IMMEDIATE 事务排他。
+    # 事务内重新读取行并复核失败锁，锁定则整笔回滚拒绝；
+    # 已正式升正的重复点击幂等返回，不重复记账、不涨正式计数。
+    with _PROMO_WRITE_LOCK:
+        changed = False
+        old_status = str(old.get("status") or "")
+        with immediate_tx() as conn:
+            row = conn.execute(
+                "SELECT * FROM promote_sign WHERE id=?", (item_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("记录不存在")
+            current = dict(row)
+            lock = ensure_snap_unlocked(str(current.get("snap_code") or ""), conn=conn)
+            if str(current.get("status") or "") == "已升正":
+                # 幂等：同一放行已落账，双点/重试不再产生第二条正式边与审计。
+                changed = False
+            else:
+                conn.execute(
+                    "UPDATE promote_sign SET status=?, updated_at=? WHERE id=?",
+                    (status, now_iso(), item_id),
+                )
+                changed = True
+        if changed:
+            audit(
+                "promote_sign",
+                item_id,
+                "status",
+                old_status + " -> " + status,
+                actor,
+            )
     item = get_item(item_id)
     if not item:
         raise ValueError("记录不存在")
@@ -103,13 +142,16 @@ def summarize() -> dict[str, Any]:
 
 
 def page_bundle() -> dict[str, Any]:
+    from services.promote_lock import board_locks
     return {
         "service": "promotes_svc",
         "title": "升正放行",
         "table": "promote_sign",
         "summary": summarize(),
         "check_one": check_one(),
-        "note": "升正放行负责本页写口，跨页是否可升正由映射门汇总。",
+        "lock_board": board_locks(),
+        "failure_lock_copy": "失败锁",
+        "note": "升正放行负责本页写口；失败锁以 services.promote_lock 为唯一裁定口，扫描详情、升正列表、日志附页同读。",
         "key_field": "promo_code",
     }
 

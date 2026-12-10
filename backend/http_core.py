@@ -52,6 +52,17 @@ def _denied(exc: PermissionError):
     return json_bytes({"error": str(exc)}, code) + (None, None, None)
 
 
+def _value_error(exc: ValueError):
+    """领域写口拒绝；失败锁异常附带完整裁定，供三面页面渲染拒因。"""
+    payload: dict = {"error": str(exc)}
+    lock_payload = getattr(exc, "lock_payload", None)
+    if lock_payload:
+        payload["code"] = "failure_lock"
+        payload["locked"] = True
+        payload["lock"] = lock_payload
+    return json_bytes(payload, 400) + (None, None, None)
+
+
 def handle(method: str, path: str, body: dict | None, cookies: dict, headers: dict, path_params: dict | None = None):
     class R:
         pass
@@ -135,6 +146,18 @@ def handle(method: str, path: str, body: dict | None, cookies: dict, headers: di
         payload = body or {}
         return json_bytes(gate.run_probe(str(payload.get("text") or ""), str(payload.get("hex") or ""))) + (None, None, None)
 
+    if method == "GET" and path in (
+        "/api/gate/failure-locks",
+        "/api/promotes/locks",
+        "/api/journals/appendix",
+    ):
+        try:
+            require_login(req)
+        except PermissionError as exc:
+            return _denied(exc)
+        from services.promote_lock import board_locks
+        return json_bytes(board_locks()) + (None, None, None)
+
     if path.startswith("/api/map/") and method == "POST":
         try:
             require_login(req)
@@ -213,7 +236,7 @@ def handle(method: str, path: str, body: dict | None, cookies: dict, headers: di
             try:
                 item = svc.create_item(body or {}, user["username"])
             except ValueError as exc:
-                return json_bytes({"error": str(exc)}, 400) + (None, None, None)
+                return _value_error(exc)
             return json_bytes({"item": item}) + (None, None, None)
         if path.startswith(base + "/") and path.endswith("/status") and method == "POST":
             try:
@@ -229,7 +252,7 @@ def handle(method: str, path: str, body: dict | None, cookies: dict, headers: di
             try:
                 item = svc.update_status(item_id, str((body or {}).get("status") or ""), user["username"])
             except ValueError as exc:
-                return json_bytes({"error": str(exc)}, 400) + (None, None, None)
+                return _value_error(exc)
             return json_bytes({"item": item}) + (None, None, None)
 
     return 404, b"not found", "text/plain", None, None, None

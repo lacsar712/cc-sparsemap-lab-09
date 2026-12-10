@@ -51,6 +51,7 @@ window.SM = {
     let me = null;
     try { me = await this.get("/api/me"); } catch (e) { me = null; }
     if (!me || !me.user) { location.href = "/login"; return; }
+    this.meUser = me.user;
     const banner = document.getElementById("session-banner");
     if (banner) banner.textContent = me.user.username + " · " + me.user.role + (title ? " · " + title : "");
     if (me.user.role !== "mapper") {

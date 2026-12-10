@@ -106,13 +106,19 @@ def summarize() -> dict[str, Any]:
 
 
 def page_bundle() -> dict[str, Any]:
+    from services.promote_lock import board_locks
+    board = board_locks()
     return {
         "service": "journals_svc",
         "title": "区段日志提交",
         "table": "extent_journal",
         "summary": summarize(),
         "check_one": check_one(),
-        "note": "区段日志提交负责本页写口，跨页是否可升正由映射门汇总。",
+        # 日志提交附页与升正列表同读失败锁对账板：失败升正只许红锁，不许假绿可回看。
+        "appendix": board,
+        "lock_board": board,
+        "failure_lock_copy": "失败锁",
+        "note": "区段日志提交负责本页写口；附页升正进度以 services.promote_lock 为唯一裁定口，与升正列表、扫描详情同账。",
         "key_field": "jrn_code",
     }
 

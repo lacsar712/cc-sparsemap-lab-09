@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -150,6 +151,32 @@ def connect() -> _Conn:
     conn = sqlite3.connect(folder / "sparsemap.sqlite3", timeout=5)
     conn.row_factory = sqlite3.Row
     return _Conn(conn)
+
+
+@contextmanager
+def immediate_tx(timeout: float = 10.0):
+    """以 BEGIN IMMEDIATE 占用写锁的事务，供升正写口做“裁定复核 + 条件落库”排他。
+
+    进入即取得 RESERVED 锁：同库的其他写事务必须等本事务结束，
+    因此并发双点不会出现两次升正落库；异常时回滚并释放锁。
+    """
+    folder = data_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(folder / "sparsemap.sqlite3", timeout=timeout, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("PRAGMA busy_timeout=" + str(int(timeout * 1000)))
+        conn.execute("BEGIN IMMEDIATE")
+        yield conn
+        conn.execute("COMMIT")
+    except BaseException:
+        try:
+            conn.execute("ROLLBACK")
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
 
 
 def ensure_db() -> None:

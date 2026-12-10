@@ -61,12 +61,19 @@
       </div>
       <button type="button" id="btn-probe">重算校验</button>
       <pre id="probe-out" class="mono"></pre></section>
+    <section class="card" id="verdict-card">
+      <div class="card-head"><h2>校验扫描裁定条 · 失败锁联动</h2><button type="button" id="btn-verdict-refresh">刷新裁定</button></div>
+      <p class="muted">裁定条是失败锁的裁定源头：裁定仍红时，升正放行列表挂「失败锁」并熄灭放行钮，区段日志提交附页同亮红锁，不得涂成过关色或可回看假绿。</p>
+      <div id="verdict-banner" class="lock-banner-slot" aria-live="polite">加载裁定…</div>
+      <div id="verdict-board" class="verdict-list">加载中…</div>
+    </section>
     <section class="card">
       <h2>阻断队列</h2>
       <div id="triage-hint" class="muted">加载中…</div>
     </section>
   </div>
   <script src="/static/js/common.js"></script>
+  <script src="/static/js/lockboard.js"></script>
   <script src="/static/js/pages/scrubs.js"></script>
 </body>
 </html>

@@ -6,6 +6,7 @@ from importlib import import_module
 from typing import Any
 
 from services.map_core import flags_from_rows, pin_digest, probe_payload, promote_gate
+from services.promote_lock import evaluate_snap_lock, project_row_display
 from services.span_ledger import live_used
 
 CHAIN = "卷册登记 → 区段分配 → 打洞回收 → 区段日志提交 → 校验扫描 → 快照钉 → 升正放行"
@@ -76,6 +77,18 @@ def snapshot(ref: str = "") -> dict[str, Any]:
     digest = ""
     if extents:
         digest = pin_digest([{"start": row["start_lba"], "length": row["length_sec"]} for row in extents])
+    lock_entries: list[dict[str, Any]] = []
+    for promo in promotes:
+        lock = evaluate_snap_lock(str(promo.get("snap_code") or ""))
+        lock["promote_id"] = promo.get("id")
+        lock["promo_code"] = str(promo.get("promo_code") or "")
+        lock["promote_status"] = str(promo.get("status") or "")
+        lock = project_row_display(lock, lock["promote_status"])
+        lock_entries.append(lock)
+    failure_lock = next(
+        (item for item in lock_entries if item.get("locked") and not item.get("row_official")),
+        None,
+    )
     return {
         "ref": chosen,
         "volume": vol,
@@ -88,6 +101,8 @@ def snapshot(ref: str = "") -> dict[str, Any]:
         "layout": layout,
         "pin": digest,
         "readiness": promote_gate(flags),
+        "locks": lock_entries,
+        "failure_lock": failure_lock,
         "flags": {
             "found": flags.get("found"),
             "volume_ready": flags.get("volume_ready"),

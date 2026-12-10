@@ -115,13 +115,18 @@ def summarize() -> dict[str, Any]:
 
 
 def page_bundle() -> dict[str, Any]:
+    from services.promote_lock import board_locks
+    board = board_locks()
     return {
         "service": "scrubs_svc",
         "title": "校验扫描",
         "table": "scrub_scan",
         "summary": summarize(),
         "check_one": check_one(),
-        "note": "校验扫描负责本页写口，跨页是否可升正由映射门汇总。",
+        "lock_board": board,
+        "scan_verdicts": board.get("scan_verdicts"),
+        "failure_lock_copy": "失败锁",
+        "note": "校验扫描是失败锁的裁定源头；裁定红时升正列表与日志附页同亮失败锁。",
         "key_field": "scrub_code",
     }
 

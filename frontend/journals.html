@@ -53,18 +53,25 @@
       <pre id="cross-out" class="mono"></pre>
       <div id="readiness-box" class="muted"></div>
     </section>
-<section class="card"><h2>日志试算</h2>
+    <section class="card"><h2>日志试算</h2>
       <div class="row"><label>卷容量<input id="apply-cap" type="number" value="65536" /></label></div>
       <label>日志行<textarea id="apply-ops" rows="4">alloc 0 4096
 punch 1024 512</textarea></label>
       <button type="button" id="btn-probe">重放日志</button>
       <pre id="probe-out" class="mono"></pre></section>
+    <section class="card" id="appendix-card">
+      <div class="card-head"><h2>提交附页 · 升正进度对账</h2><button type="button" id="btn-appendix-refresh">刷新附页</button></div>
+      <p class="muted">附页与升正放行列表、校验扫描详情同读「失败锁」裁定：扫描裁定未翻绿时，失败升正只显示红锁与拒因，绝不涂成过关色或“可回看”假绿。</p>
+      <div id="appendix-banner" class="lock-banner-slot" aria-live="polite">加载失败锁…</div>
+      <div id="journal-appendix" class="appendix-list">加载中…</div>
+    </section>
     <section class="card">
       <h2>阻断队列</h2>
       <div id="triage-hint" class="muted">加载中…</div>
     </section>
   </div>
   <script src="/static/js/common.js"></script>
+  <script src="/static/js/lockboard.js"></script>
   <script src="/static/js/pages/journals.js"></script>
 </body>
 </html>
